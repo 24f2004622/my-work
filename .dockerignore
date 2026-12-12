@@ -1,0 +1,8 @@
+.env
+browser_profile/
+repo/
+artifacts/
+storage_state.json
+storage_state.b64.txt
+ga6_agent.log
+__pycache__/

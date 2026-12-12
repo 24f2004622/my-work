@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: ga6-chart-agent
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: GA6_URL
+        value: https://exam.sanand.workers.dev/tds-2026-09-ga6
+      - key: GITHUB_OWNER
+        value: "24f2004622"
+      - key: GITHUB_REPO
+        value: my-work
+      - key: GITHUB_BRANCH
+        value: main
+      - key: GITHUB_SUBDIR
+        value: ga6-chart
+      - key: GEMINI_MODEL
+        value: gemini-4-hydrogen
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GITHUB_TOKEN
+        sync: false
+      - key: GA6_STORAGE_STATE_B64
+        sync: false
