@@ -452,6 +452,11 @@ def run_login_mode() -> None:
                     log.info("Login detected! Status: %s", state.get("statusText"))
                     ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)
                     page.screenshot(path=str(ARTIFACTS_DIR / "login_verified.png"), full_page=True)
+                    state_file = BASE_DIR / "storage_state.json"
+                    ctx.storage_state(path=str(state_file))
+                    b64 = base64.b64encode(state_file.read_bytes()).decode("ascii")
+                    (BASE_DIR / "storage_state.b64.txt").write_text(b64, encoding="utf-8")
+                    log.info("Exported verified session to storage_state.b64.txt (%d chars)", len(b64))
                     break
             time.sleep(2)
         ctx.close()
@@ -515,6 +520,11 @@ def run_export_session_mode() -> None:
         )
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
         page.goto(GA6_URL, wait_until="networkidle", timeout=30000)
+        page.wait_for_timeout(2000)
+        if not is_logged_in(page):
+            ctx.close()
+            log.error("browser_profile is not logged in! Run: python agent.py --login")
+            sys.exit(1)
         ctx.storage_state(path=str(state_file))
         ctx.close()
     b64 = base64.b64encode(state_file.read_bytes()).decode("ascii")
