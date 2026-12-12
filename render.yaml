@@ -2,7 +2,7 @@ services:
   - type: web
     name: tds-sleep-agent
     runtime: python
-    plan: starter
+    plan: free
     buildCommand: pip install -r requirements.txt
     startCommand: python main.py
     healthCheckPath: /health
