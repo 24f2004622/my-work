@@ -1,0 +1,11 @@
+telethon>=1.36.0
+google-genai>=3.8.0
+python-dotenv>=1.0.1
+aiohttp>=3.10.0
+requests>=2.32.0
+beautifulsoup4>=4.12.3
+pandas>=2.2.0
+numpy>=1.26.0
+scipy>=1.13.0
+pypdf>=5.0.0
+pillow>=10.4.0

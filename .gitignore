@@ -1,0 +1,11 @@
+# Python / Telethon / Secrets
+.env
+*.env
+*.session
+*.session-journal
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+workspaces/
+logs/
