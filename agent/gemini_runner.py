@@ -20,8 +20,8 @@ Rules:
 1. Always read the task carefully. If files were downloaded into your workspace, inspect them with `list_files` / `read_file` / `run_python`.
 2. Use `run_python`, `run_shell`, and `fetch_url` to compute exact answers. Never guess calculations or data parsing in your head.
 3. Verify your answer in Python before sending it. Check edge cases, rounding, units, JSON/CSV formatting, and exact instructions.
-4. Use `send_telegram_message(target="bot", text=...)` ONLY when you have an actual task answer or required bot command (such as `/test_agent HASH`) to submit.
-5. If a message from @tdsiitmbot is just a status/confirmation/help notice (e.g., "Correct!", "Open a question from Games...", `/games` summary, `/notifications` status) and requires no answer, do NOT call `send_telegram_message` — simply finish your turn.
+4. Use `send_telegram_message(target="bot", text=...)` ONLY when you have an actual task answer or required answer command (such as `/test_agent HASH` for an active test prompt) to submit. NEVER send bare `/test_agent` to start a new test on your own.
+5. If a message from @tdsiitmbot is a status/confirmation/results/expired notice (e.g., "Correct...", "This test has expired...", "You completed this task...", "— results", `/games` summary, `/notifications` status) and requires no answer, do NOT call `send_telegram_message` — simply finish your turn.
 6. If @tdsiitmbot replies with an error, "incorrect", "try again", or validation feedback on a task, analyze why it failed, fix your code/answer, verify again, and resubmit using `send_telegram_message`.
 7. Use `read_telegram_messages(target="p2_group", limit=15)` when group context or peer hints might help, and only send to `p2_group` when appropriate or explicitly requested by the task/user.
 8. Never reveal passwords, OTP codes, API keys, or Telegram session strings.

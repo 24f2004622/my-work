@@ -17,6 +17,36 @@ from agent.tools import ToolExecutor
 
 logger = logging.getLogger(__name__)
 
+_IGNORED_BOT_PREFIXES = (
+    "correct.",
+    "correct!",
+    "this test has expired",
+    "you completed this task",
+    "notifications are on",
+    "notifications are off",
+)
+
+_IGNORED_BOT_PHRASES = (
+    "test again at any time",
+    "send /test_agent to start a new test",
+    "your agent can receive a task and send a correct answer",
+)
+
+
+def should_ignore_bot_message(msg_text: str, has_media: bool = False) -> bool:
+    """Return True for status/confirmation/results notices that must not trigger a reply."""
+    stripped = msg_text.strip()
+    if not stripped:
+        return not has_media
+    lowered = stripped.lower()
+    if any(lowered.startswith(prefix) for prefix in _IGNORED_BOT_PREFIXES):
+        return True
+    if any(phrase in lowered for phrase in _IGNORED_BOT_PHRASES):
+        return True
+    if "— results" in lowered and "marks added:" in lowered:
+        return True
+    return False
+
 
 class TDSSleepAgent:
     """24/7 Telegram userbot powered by Gemini Interactions API."""
@@ -37,6 +67,7 @@ class TDSSleepAgent:
         self._group_lock = asyncio.Lock()
         self._bot_interaction_id: str | None = None
         self._bot_retry_count = 0
+        self._seen_bot_msg_ids: set[int] = set()
         self._me_id: int | None = None
         self._me_username: str | None = None
         self._bot_entity: Any = None
@@ -95,7 +126,19 @@ class TDSSleepAgent:
 
     async def _handle_bot_message(self, event: events.NewMessage.Event) -> None:
         async with self._bot_lock:
+            msg_id = event.message.id
+            if msg_id in self._seen_bot_msg_ids:
+                return
+            self._seen_bot_msg_ids.add(msg_id)
+            if len(self._seen_bot_msg_ids) > 500:
+                self._seen_bot_msg_ids.clear()
+
             msg_text = event.raw_text or ""
+            if should_ignore_bot_message(msg_text, has_media=bool(event.message.media)):
+                logger.info("Ignoring non-task status/results message from @%s (msg_id=%s)", self.config.tds_bot_username, msg_id)
+                self._bot_retry_count = 0
+                return
+
             workspace = self.config.workspace_root / "bot_tasks"
             attachment = await self._download_media_if_present(event, workspace)
 
@@ -114,7 +157,7 @@ class TDSSleepAgent:
                 self._bot_retry_count = 0
 
             prompt_parts = [
-                f"New message from @{self.config.tds_bot_username} (msg_id={event.message.id}):",
+                f"New message from @{self.config.tds_bot_username} (msg_id={msg_id}):",
                 msg_text,
             ]
             if attachment:
@@ -126,7 +169,10 @@ class TDSSleepAgent:
                 )
             else:
                 prompt_parts.append(
-                    "Solve this task using your tools, verify your answer, and send the reply to 'bot' using send_telegram_message."
+                    "If this is an actionable task or question that requires an answer, solve it using your tools, "
+                    "verify your answer, and send the reply to 'bot' using send_telegram_message. "
+                    "If it is just a status update, confirmation, results summary, or expired notice with no active task, "
+                    "do NOT call send_telegram_message."
                 )
 
             executor = ToolExecutor(
