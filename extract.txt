@@ -1,0 +1,23 @@
+Reproducible Extraction Instructions (q-night-chart-server)
+==============================================================
+
+1. Open the interactive chart page in a headless/automated browser (e.g., Playwright).
+2. Locate the assignment ID displayed on the chart header/panel (`908f4c35419632ba31423ac1`).
+3. Inspect `<section id="panel">`:
+   - The chart is rendered on `<canvas width="840" height="360">`.
+   - Below the canvas, `<div id="dates">` contains 12 `<button type="button">` elements labeled `D01` through `D12`.
+   - `<div id="tooltip" role="status">` displays the selected date code and an `<img alt="Exact revenue shown in digits">` whose `src` is an inline `data:image/png;base64,...` bitmap of the exact whole-dollar integer.
+4. For each date button (`D01` to `D12`):
+   - Click the button in `#dates` to update `#tooltip` client-side.
+   - Capture/read the rendered tooltip PNG image and transcribe the exact whole-dollar integer.
+5. Record the results in `report.json` with keys `assignment` (string) and `values` (object mapping `D01`..`D12` to integers).
+
+Browser Automation Snippet (Playwright / JS):
+```js
+const codes = await page.locator('#dates button').allInnerTexts();
+for (const code of codes) {
+  await page.locator('#dates button', { hasText: code }).click();
+  const dataUrl = await page.locator('#tooltip img').getAttribute('src');
+  // Capture screenshot of #tooltip or decode dataUrl PNG to read the exact integer
+}
+```
