@@ -17,6 +17,7 @@ from dotenv import load_dotenv
 from google import genai
 from google.genai import types
 from playwright.sync_api import sync_playwright
+import requests
 
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
@@ -33,6 +34,9 @@ POLL_INTERVAL_SECONDS = int(os.getenv("POLL_INTERVAL_SECONDS", "15"))
 RELOAD_EVERY_POLLS = int(os.getenv("RELOAD_EVERY_POLLS", "120"))
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-4-hydrogen")
+AIPIPE_TOKEN = os.getenv("AIPIPE_TOKEN", "").strip()
+AIPIPE_MODEL = os.getenv("AIPIPE_MODEL", "gpt-4.1").strip()
+AIPIPE_BASE_URL = os.getenv("AIPIPE_BASE_URL", "https://aipipe.org/openai/v1").strip().rstrip("/")
 MAX_SOLVER_STEPS = int(os.getenv("MAX_SOLVER_STEPS", "15"))
 
 HEALTH_STATE = {"status": "starting", "polls": 0, "best_score": None, "last_status": ""}
@@ -344,10 +348,109 @@ def build_solver_tools(ga6_page, chart_page, run_dir: Path):
     ]
 
 
+def _solve_with_aipipe(ga6_page, state: dict, dom_snapshot: str, image_paths: list[Path], tools: list) -> float | None:
+    """Solve using AI Pipe OpenAI-compatible vision + tool-calling endpoint."""
+    tool_map = {fn.__name__: fn for fn in tools}
+    openai_tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": fn.__name__,
+                "description": (fn.__doc__ or "").strip(),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        k: {"type": "string"}
+                        for k in fn.__code__.co_varnames[: fn.__code__.co_argcount]
+                    },
+                    "required": list(fn.__code__.co_varnames[: fn.__code__.co_argcount]),
+                },
+            },
+        }
+        for fn in tools
+    ]
+    # hover_chart_and_read takes floats (x, y)
+    for t in openai_tools:
+        if t["function"]["name"] == "hover_chart_and_read":
+            t["function"]["parameters"]["properties"] = {"x": {"type": "number"}, "y": {"type": "number"}}
+
+    system_instruction = (
+        "You are an autonomous TDS GA6 solver agent. 'The chart without a CSV' just opened.\n"
+        f"You have a local git clone of public GitHub repo https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}.\n"
+        f"Put all files for this submission in '{GITHUB_SUBDIR}/' (specifically '{GITHUB_SUBDIR}/report.json', "
+        f"'{GITHUB_SUBDIR}/README.md', and '{GITHUB_SUBDIR}/extract.txt').\n\n"
+        "CRITICAL RULES:\n"
+        "1. Inspect the chart page carefully using the attached screenshots, DOM snapshot, and inspect_chart_js / hover_chart_and_read tools to extract the EXACT whole-dollar revenue values for EVERY date code and the EXACT assignment ID.\n"
+        "2. Never publish sign-in links, quizSign tokens, or student emails in any file!\n"
+        "3. Write report.json, README.md, and extract.txt in the same commit via write_repo_file.\n"
+        "4. Call publish_to_github to commit and push. It returns a commit SHA permalink.\n"
+        "5. Call submit_ga6_answer with that exact commit permalink (NOT a branch URL).\n"
+        "6. Check Status/Feedback. If Best score < 1, fix, re-publish, and re-submit."
+    )
+
+    user_content: list[dict] = [
+        {
+            "type": "text",
+            "text": (
+                f"GA6 Question Instructions:\n{state.get('cardText', '')}\n\n"
+                f"Chart Page DOM Snapshot:\n{dom_snapshot[:18000]}\n\n"
+                "Extract the exact chart data, publish report.json + README.md + extract.txt to GitHub, "
+                "and submit the commit permalink on GA6."
+            ),
+        }
+    ]
+    for p in image_paths:
+        if p.exists():
+            b64_img = base64.b64encode(p.read_bytes()).decode("ascii")
+            user_content.append({"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64_img}"}})
+
+    messages: list[dict] = [
+        {"role": "system", "content": system_instruction},
+        {"role": "user", "content": user_content},
+    ]
+
+    for step in range(MAX_SOLVER_STEPS):
+        resp = requests.post(
+            f"{AIPIPE_BASE_URL}/chat/completions",
+            headers={"Authorization": f"Bearer {AIPIPE_TOKEN}", "Content-Type": "application/json"},
+            json={"model": AIPIPE_MODEL, "messages": messages, "tools": openai_tools, "temperature": 0.1},
+            timeout=90,
+        )
+        resp.raise_for_status()
+        msg = resp.json()["choices"][0]["message"]
+        messages.append(msg)
+        if msg.get("content"):
+            log.info("AI Pipe step %d: %s", step + 1, msg["content"].strip()[:500])
+
+        tool_calls = msg.get("tool_calls") or []
+        if not tool_calls:
+            latest = get_question_state(ga6_page)
+            if latest.get("bestScore") is not None and latest["bestScore"] >= 1.0:
+                return latest["bestScore"]
+            if step < 2 and (latest.get("bestScore") or 0) < 1.0:
+                messages.append({"role": "user", "content": f"Current GA6 status: {latest.get('statusText', '')}. Fix and retry."})
+                continue
+            break
+
+        for tc in tool_calls:
+            fn_name = tc["function"]["name"]
+            fn_args = json.loads(tc["function"].get("arguments") or "{}")
+            fn = tool_map.get(fn_name)
+            out = str(fn(**fn_args)) if fn else f"Unknown tool: {fn_name}"
+            messages.append({"role": "tool", "tool_call_id": tc["id"], "content": out})
+
+        latest = get_question_state(ga6_page)
+        if latest.get("bestScore") is not None and latest["bestScore"] >= 1.0:
+            log.info("SUCCESS! Achieved Best score: %s", latest["bestScore"])
+            return latest["bestScore"]
+
+    return get_question_state(ga6_page).get("bestScore")
+
+
 def solve_and_submit(ctx, ga6_page, state: dict) -> float | None:
-    """Open the chart URL, capture artifacts, and run the Gemini agent loop to solve and submit."""
-    if not GEMINI_API_KEY:
-        log.error("GEMINI_API_KEY is missing in .env; cannot solve.")
+    """Open the chart URL, capture artifacts, and run the AI solver loop to solve and submit."""
+    if not GEMINI_API_KEY and not AIPIPE_TOKEN:
+        log.error("Neither GEMINI_API_KEY nor AIPIPE_TOKEN is configured; cannot solve.")
         return None
 
     chart_url = state.get("chartUrl")
@@ -367,8 +470,17 @@ def solve_and_submit(ctx, ga6_page, state: dict) -> float | None:
         image_paths, dom_snapshot = capture_chart_artifacts(chart_page, run_dir)
         log.info("Captured %d chart artifacts in %s", len(image_paths), run_dir)
 
-        client = genai.Client(api_key=GEMINI_API_KEY)
         tools = build_solver_tools(ga6_page, chart_page, run_dir)
+
+        if AIPIPE_TOKEN:
+            try:
+                return _solve_with_aipipe(ga6_page, state, dom_snapshot, image_paths, tools)
+            except Exception as exc:
+                if not GEMINI_API_KEY:
+                    raise
+                log.warning("AI Pipe solver failed (%s); falling back to Gemini.", exc)
+
+        client = genai.Client(api_key=GEMINI_API_KEY)
 
         system_instruction = (
             "You are an autonomous TDS GA6 solver agent. 'The chart without a CSV' just opened.\n"
