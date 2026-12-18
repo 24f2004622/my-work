@@ -7,7 +7,9 @@ from dataclasses import dataclass
 import json
 import logging
 from typing import Any
+import uuid
 from google import genai
+import requests
 
 from agent.tools import TOOL_DECLARATIONS, ToolExecutor
 
@@ -36,13 +38,102 @@ class AgentTurnResult:
     sent_targets: set[str]
 
 
-class GeminiAgentRunner:
-    """Runs a stateful Gemini Interactions loop with function calling."""
+def _to_openai_tools(declarations: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        {
+            "type": "function",
+            "function": {
+                "name": d["name"],
+                "description": d.get("description", ""),
+                "parameters": d.get("parameters", {"type": "object", "properties": {}}),
+            },
+        }
+        for d in declarations
+    ]
 
-    def __init__(self, api_key: str, model: str, max_tool_steps: int = 15) -> None:
-        self.client = genai.Client(api_key=api_key)
+
+class GeminiAgentRunner:
+    """Runs a stateful Gemini Interactions or AI Pipe (OpenAI-compatible) loop with tool execution."""
+
+    def __init__(
+        self,
+        api_key: str,
+        model: str,
+        max_tool_steps: int = 15,
+        aipipe_token: str = "",
+        aipipe_model: str = "gpt-4.1",
+        aipipe_base_url: str = "https://aipipe.org/openai/v1",
+    ) -> None:
+        self.client = genai.Client(api_key=api_key) if api_key else None
         self.model = model
         self.max_tool_steps = max_tool_steps
+        self.aipipe_token = aipipe_token.strip()
+        self.aipipe_model = aipipe_model.strip() or "gpt-4.1"
+        self.aipipe_base_url = aipipe_base_url.strip().rstrip("/")
+        self._aipipe_histories: dict[str, list[dict[str, Any]]] = {}
+
+    async def _run_aipipe_turn(
+        self,
+        prompt: str,
+        executor: ToolExecutor,
+        previous_interaction_id: str | None = None,
+    ) -> AgentTurnResult:
+        conv_id = previous_interaction_id if (previous_interaction_id and previous_interaction_id in self._aipipe_histories) else f"aipipe-{uuid.uuid4().hex[:12]}"
+        messages = list(self._aipipe_histories.get(conv_id, [{"role": "system", "content": SYSTEM_PROMPT}]))
+        messages.append({"role": "user", "content": prompt})
+
+        tools = _to_openai_tools(TOOL_DECLARATIONS)
+        sent_targets: set[str] = set()
+        last_text = ""
+
+        def _post(msgs: list[dict[str, Any]]) -> dict[str, Any]:
+            resp = requests.post(
+                f"{self.aipipe_base_url}/chat/completions",
+                headers={
+                    "Authorization": f"Bearer {self.aipipe_token}",
+                    "Content-Type": "application/json",
+                },
+                json={"model": self.aipipe_model, "messages": msgs, "tools": tools, "temperature": 0.1},
+                timeout=90,
+            )
+            resp.raise_for_status()
+            return resp.json()
+
+        for step_idx in range(self.max_tool_steps):
+            data = await asyncio.to_thread(_post, messages)
+            msg = data["choices"][0]["message"]
+            messages.append(msg)
+            if msg.get("content"):
+                last_text = msg["content"]
+
+            tool_calls = msg.get("tool_calls") or []
+            if not tool_calls:
+                self._aipipe_histories[conv_id] = messages[-40:]
+                return AgentTurnResult(interaction_id=conv_id, output_text=last_text, sent_targets=sent_targets)
+
+            for tc in tool_calls:
+                fn = tc["function"]
+                name = fn["name"]
+                args = json.loads(fn.get("arguments") or "{}")
+                logger.info("Tool call [%d]: %s(%s)", step_idx + 1, name, list(args.keys()))
+                result = await executor.execute(name, args)
+                if name == "send_telegram_message" and not result.get("error"):
+                    sent_targets.add(str(args.get("target", "")))
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": tc["id"],
+                        "content": json.dumps(result, default=str),
+                    }
+                )
+
+        self._aipipe_histories[conv_id] = messages[-40:]
+        logger.warning("Reached max_tool_steps (%d) without final text response", self.max_tool_steps)
+        return AgentTurnResult(
+            interaction_id=conv_id,
+            output_text=last_text or "Reached maximum tool steps without completing the turn.",
+            sent_targets=sent_targets,
+        )
 
     async def run_turn(
         self,
@@ -50,7 +141,18 @@ class GeminiAgentRunner:
         executor: ToolExecutor,
         previous_interaction_id: str | None = None,
     ) -> AgentTurnResult:
-        """Run one agent turn until Gemini finishes calling tools or hits max_tool_steps."""
+        """Run one agent turn until the model finishes calling tools or hits max_tool_steps."""
+        if self.aipipe_token:
+            try:
+                return await self._run_aipipe_turn(prompt, executor, previous_interaction_id)
+            except Exception as exc:
+                if not self.client:
+                    raise
+                logger.warning("AI Pipe call failed (%s); falling back to Gemini.", exc)
+
+        if not self.client:
+            raise RuntimeError("Neither AIPIPE_TOKEN nor GEMINI_API_KEY is configured.")
+
         current_input: Any = prompt
         prev_id = previous_interaction_id
         sent_targets: set[str] = set()

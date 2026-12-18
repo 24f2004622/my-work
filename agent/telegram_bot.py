@@ -62,6 +62,9 @@ class TDSSleepAgent:
             api_key=config.gemini_api_key,
             model=config.gemini_model,
             max_tool_steps=config.max_tool_steps,
+            aipipe_token=config.aipipe_token,
+            aipipe_model=config.aipipe_model,
+            aipipe_base_url=config.aipipe_base_url,
         )
         self._bot_lock = asyncio.Lock()
         self._group_lock = asyncio.Lock()
