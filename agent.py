@@ -727,6 +727,10 @@ def run_monitor_mode(headed: bool = False) -> None:
             ctx.close()
             if browser:
                 browser.close()
+            if HEALTH_STATE.get("status") == "solved":
+                log.info("Solved! Idling to keep /health responding 200 OK.")
+                while True:
+                    time.sleep(60)
     finally:
         restore_windows_sleep()
 
