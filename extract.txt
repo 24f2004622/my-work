@@ -1,0 +1,30 @@
+How to extract the exact daily revenue values from the chart:
+
+1. Open the chart page in a browser.
+2. Read the Assignment ID displayed above the chart.
+3. The chart is rendered on an HTML5 <canvas> and splits the 12 dates across two weeks controlled by <select id="range"> ("Week 1" for D01-D06, "Week 2" for D07-D12). Exact values are not in the DOM text; clicking a bar or date button inside #dates updates #tooltip with an <img alt="Exact revenue shown in digits"> containing a data:image/png;base64,... bitmap of the whole-dollar integer.
+4. For each week ("Week 1", then "Week 2"):
+   a. Select the week in #range and dispatch a "change" event.
+   b. Click each date button (D01-D06 for Week 1, D07-D12 for Week 2) inside #dates.
+   c. Capture a screenshot of #tooltip (or decode the base64 PNG from #tooltip img.src) and read the exact integer digits.
+5. Write report.json with {"assignment": "<ID>", "values": {"D01": ..., ..., "D12": ...}}.
+
+Example browser console / Playwright automation snippet to iterate all 12 dates and collect the tooltip PNG data URLs:
+
+async function collectTooltipImages() {
+  const select = document.querySelector('#range');
+  const results = {};
+  for (const option of Array.from(select.options)) {
+    select.value = option.value;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise(r => setTimeout(r, 150));
+    const buttons = document.querySelectorAll('#dates button');
+    for (const btn of buttons) {
+      btn.click();
+      await new Promise(r => setTimeout(r, 100));
+      const img = document.querySelector('#tooltip img');
+      results[btn.textContent.trim()] = img ? img.src : null;
+    }
+  }
+  return results;
+}
