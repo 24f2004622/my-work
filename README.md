@@ -1,26 +1,25 @@
-# Daily Revenue Report
+# Night Chart Revenue Report
 
-Extracted exact whole-dollar daily revenue values for assignment `ed421c33f2c1fbe9e4f6b566` across all 12 dates (`D01`–`D12`).
+Assignment ID: `f98c31c60d146aa1eec01640`
 
 ## Files
 
-- `report.json`: JSON object mapping `assignment` and `values` (`D01`–`D12` to whole-dollar integers).
-- `extract.txt`: Instructions and script for reproducing the extraction.
-- `README.md`: Overview of this submission.
+- `report.json`: Extracted whole-dollar daily revenue values for `D01` through `D12`.
+- `extract.txt`: Reproducible extraction instructions for another agent.
 
-## Values Summary (USD)
+## Summary
 
 | Date | Revenue (USD) |
 | --- | ---: |
-| D01 | 31939 |
-| D02 | 19851 |
-| D03 | 15428 |
-| D04 | 19368 |
-| D05 | 77116 |
-| D06 | 94881 |
-| D07 | 80731 |
-| D08 | 80329 |
-| D09 | 39755 |
-| D10 | 74229 |
-| D11 | 49850 |
-| D12 | 16260 |
+| D01 | 10446 |
+| D02 | 26162 |
+| D03 | 19413 |
+| D04 | 41331 |
+| D05 | 73672 |
+| D06 | 39497 |
+| D07 | 83971 |
+| D08 | 37585 |
+| D09 | 33223 |
+| D10 | 50622 |
+| D11 | 21494 |
+| D12 | 42932 |

@@ -1,30 +1,38 @@
-How to extract the exact daily revenue values from the chart:
+Instructions to extract exact daily revenue values from the chart page:
 
 1. Open the chart page in a browser.
-2. Read the Assignment ID displayed above the chart.
-3. The chart is rendered on an HTML5 <canvas> and splits the 12 dates across two weeks controlled by <select id="range"> ("Week 1" for D01-D06, "Week 2" for D07-D12). Exact values are not in the DOM text; clicking a bar or date button inside #dates updates #tooltip with an <img alt="Exact revenue shown in digits"> containing a data:image/png;base64,... bitmap of the whole-dollar integer.
-4. For each week ("Week 1", then "Week 2"):
-   a. Select the week in #range and dispatch a "change" event.
-   b. Click each date button (D01-D06 for Week 1, D07-D12 for Week 2) inside #dates.
-   c. Capture a screenshot of #tooltip (or decode the base64 PNG from #tooltip img.src) and read the exact integer digits.
-5. Write report.json with {"assignment": "<ID>", "values": {"D01": ..., ..., "D12": ...}}.
+2. Read the assignment ID displayed on the page (for this run: f98c31c60d146aa1eec01640).
+3. The chart is rendered client-side on an HTML <canvas> inside <section id="panel">, with all data embedded in the page's inline script.
+4. Use the range selector <select id="range"> to switch across the 3 quarter views:
+   - value "0": D01-D04
+   - value "1": D05-D08
+   - value "2": D09-D12
+   (After setting range.value, dispatch a "change" event if automating via DOM.)
+5. For each range, click each of the 4 date <button> elements inside <div id="dates">.
+6. Selecting a date updates <div id="tooltip" role="status"> with:
+   - The date label ("Dxx · USD")
+   - An <img src="data:image/png;base64,..." alt="Exact revenue shown in digits"> (96x33 px bitmap) rendering the exact whole-dollar integer in a pixel font.
+7. Example browser automation snippet to collect all 12 base64 PNG tooltips:
 
-Example browser console / Playwright automation snippet to iterate all 12 dates and collect the tooltip PNG data URLs:
-
-async function collectTooltipImages() {
-  const select = document.querySelector('#range');
+```js
+(async () => {
   const results = {};
-  for (const option of Array.from(select.options)) {
-    select.value = option.value;
-    select.dispatchEvent(new Event('change', { bubbles: true }));
-    await new Promise(r => setTimeout(r, 150));
-    const buttons = document.querySelectorAll('#dates button');
-    for (const btn of buttons) {
+  const range = document.querySelector('#range');
+  for (const val of ['0', '1', '2']) {
+    range.value = val;
+    range.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise(r => setTimeout(r, 100));
+    for (const btn of document.querySelectorAll('#dates button')) {
       btn.click();
       await new Promise(r => setTimeout(r, 100));
-      const img = document.querySelector('#tooltip img');
-      results[btn.textContent.trim()] = img ? img.src : null;
+      const tooltip = document.querySelector('#tooltip');
+      const label = tooltip.textContent.trim().split(' ')[0];
+      const imgSrc = tooltip.querySelector('img')?.src;
+      results[label] = imgSrc;
     }
   }
   return results;
-}
+})();
+```
+
+8. Read the integer digits from each tooltip bitmap image (visually or via OCR/pixel-template matching) and write report.json with {"assignment": "<ID>", "values": {"D01": <int>, ..., "D12": <int>}}.
